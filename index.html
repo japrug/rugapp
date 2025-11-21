@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rugby Architect V30: Grand Master</title>
+    <style>
+        /* --- 1. SYSTEM THEME & LAYOUT --- */
+        :root {
+            --bg-app: #121212;
+            --bg-panel: #1e1e1e;
+            --text-main: #e0e0e0;
+            --text-muted: #888;
+            --accent: #007acc;
+            --accent-hover: #005fa3;
+            --success: #28a745;
+            --danger: #d32f2f;
+            --border: #333;
+            --team-a: #d32f2f; /* Red */
+            --team-b: #1976d2; /* Blue */
+            --ball: #ffcc00;   /* Yellow */
+        }
+
+        * { box-sizing: border-box; }
+        body, html { margin: 0; width: 100%; height: 100%; background: var(--bg-app); color: var(--text-main); font-family: 'Segoe UI', sans-serif; overflow: hidden; user-select: none; }
+        
+        .app-grid { display: grid; grid-template-rows: 50px 1fr 110px; height: 100vh; }
+
+        /* --- 2. HEADER --- */
+        .header {
+            background: #252526; border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+            z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+        }
+        .brand { font-weight: 900; font-size: 18px; letter-spacing: 1px; display: flex; align-items: center; gap: 10px; color: #fff; }
+        .tag { background: var(--success); font-size: 10px; padding: 3px 8px; border-radius: 12px; font-weight: bold; }
+        
+        .header-right { display: flex; gap: 10px; }
+        .btn-icon {
+            background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #ccc;
+            padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; transition: 0.2s;
+        }
+        .btn-icon:hover { background: rgba(255,255,255,0.15); color: #fff; }
+
+        /* --- 3. WORKSPACE (2D & 3D) --- */
+        .workspace { display: grid; grid-template-columns: 1fr 1fr 340px; gap: 1px; background: #000; }
+        
+        .viewport { background: #202020; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+        .vp-label {
+            position: absolute; top: 12px; left: 12px; 
+            background: rgba(0,0,0,0.7); color: #fff; padding: 4px 10px; border-radius: 4px; 
+            font-size: 11px; font-weight: bold; pointer-events: none; z-index: 20; 
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        /* 2D FIELD */
+        #c2d { flex: 1; display: flex; justify-content: center; align-items: center; background: #181818; }
+        #field-wrapper {
+            width: 360px; height: 560px; position: relative; 
+            box-shadow: 0 20px 60px rgba(0,0,0,0.6); border: 4px solid #ccc;
+        }
+        #field-2d {
+            width: 100%; height: 100%; position: absolute; top: 0; left: 0;
+            background: #2d5a3f; z-index: 1;
+            background-image: repeating-linear-gradient(0deg, transparent 0px, transparent 20px, rgba(0,0,0,0.05) 20px, rgba(0,0,0,0.05) 40px);
+        }
+
+        /* Markings */
+        .line { position: absolute; background: rgba(255,255,255,0.85); pointer-events: none; }
+        .dashed { background: none; border-top: 1px dashed rgba(255,255,255,0.6); }
+        .v-dashed { background: none; border-left: 1px dashed rgba(255,255,255,0.6); }
+        /* Positions */
+        .l-t{top:9%;width:100%;height:2px} .l-b{bottom:9%;width:100%;height:2px}
+        .l-22t{top:27%;width:100%;height:1px} .l-22b{bottom:27%;width:100%;height:1px}
+        .l-10t{top:41%;width:100%;height:1px;border-style:dashed} .l-10b{bottom:41%;width:100%;height:1px;border-style:dashed}
+        .l-mid{top:50%;width:100%;height:2px}
+        .l-5l{left:7%;top:9%;height:82%;width:1px} .l-5r{right:7%;top:9%;height:82%;width:1px;border-right:1px dashed white;border-left:none}
+        .l-15l{left:21%;top:9%;height:82%;width:1px} .l-15r{right:21%;top:9%;height:82%;width:1px;border-right:1px dashed white;border-left:none}
+        
+        #offside-line {
+            position: absolute; left: 0; width: 100%; height: 2px;
+            border-top: 3px dotted #ffd700; display: none; pointer-events: none; z-index: 50; opacity: 0.8;
+        }
+
+        /* LAYERS (Z-INDEX MANAGEMENT) */
+        /* 1: Field
+           4: Arrows (SVG)
+           5: Draw Canvas (Pointer events toggled)
+           100: Entities (Players)
+        */
+        #trail-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+        #draw-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
+        #draw-layer.active { pointer-events: auto; cursor: crosshair; }
+
+        /* ENTITIES */
+        .entity {
+            position: absolute; transform: translate(-50%, -50%);
+            display: flex; justify-content: center; align-items: center;
+            cursor: grab; z-index: 100; transition: transform 0.05s;
+        }
+        .entity:hover { z-index: 200; transform: translate(-50%, -50%) scale(1.2); }
+        .entity:active { cursor: grabbing; }
+        
+        .token {
+            width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.5);
+            font-size: 10px; font-weight: 800; color: #fff;
+            display: flex; justify-content: center; align-items: center;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+        }
+        /* Explicit Colors */
+        .token.a { background: var(--team-a); }
+        .token.b { background: var(--team-b); }
+        .token.ball { width: 18px; height: 28px; border-radius: 40%; background: var(--ball); color: transparent; border: 2px solid #333; }
+        
+        .entity.selected .token { box-shadow: 0 0 0 3px #fff, 0 0 10px var(--accent); border-color: var(--accent); }
+
+        /* 3D VIEW */
+        #c3d { width: 100%; height: 100%; }
+
+        /* --- 4. CONTROL PANEL --- */
+        .panel { background: var(--bg-panel); display: flex; flex-direction: column; overflow-y: auto; border-left: 1px solid var(--border); }
+        .p-sec { padding: 15px; border-bottom: 1px solid #333; }
+        .p-head { font-size: 11px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; margin-bottom: 10px; letter-spacing: 0.5px; }
+        
+        .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        .btn {
+            background: #333; border: 1px solid #444; color: #eee;
+            padding: 8px; border-radius: 4px; cursor: pointer; font-size: 12px; transition: 0.2s;
+        }
+        .btn:hover { background: #444; }
+        .btn.active { background: var(--accent); border-color: var(--accent); color: white; }
+        
+        /* Custom Preset Button Style */
+        .btn-custom { background: #2c3e50; border-left: 3px solid var(--success); }
+        .btn-delete { font-size: 10px; padding: 2px 5px; margin-left: 5px; color: #666; background: transparent; border: none; cursor: pointer; }
+        .btn-delete:hover { color: var(--danger); }
+
+        select { width: 100%; padding: 6px; background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; margin-bottom: 8px; }
+
+        /* Pen Tools */
+        .pen-ui { display: none; gap: 6px; margin-top: 10px; align-items: center; }
+        .swatch { width: 20px; height: 20px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; }
+        .swatch.active { border-color: #fff; transform: scale(1.2); }
+
+        /* --- 5. FOOTER (TIMELINE) --- */
+        .footer { background: #252526; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 300px; }
+        .timeline { display: flex; align-items: center; padding: 0 20px; gap: 10px; overflow-x: auto; background: #1f1f22; }
+        
+        .ctrl-btn { background: #333; border: 1px solid #444; color: #ccc; padding: 0 12px; height: 32px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .ctrl-btn:hover { background: #444; color: #fff; }
+        
+        .btn-play {
+            background: var(--success); color: white; width: 40px; height: 40px;
+            border-radius: 50%; font-size: 18px; border: none; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; margin-left: auto;
+            box-shadow: 0 3px 8px rgba(0,0,0,0.4);
+        }
+        
+        .step-dots { display: flex; gap: 4px; }
+        .dot { width: 8px; height: 8px; background: #444; border-radius: 50%; transition: 0.2s; }
+        .dot.active { background: var(--accent); transform: scale(1.3); border: 1px solid #fff; }
+
+        .note-area { border-left: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; background: #1e1e1e; }
+        textarea { flex: 1; background: #252526; border: 1px solid #333; border-radius: 4px; padding: 8px; font-size: 12px; color: #eee; resize: none; }
+    </style>
+    <script async src="https://unpkg.com/es-module-shims@1.6.3/dist/es-module-shims.js"></script>
+    <script type="importmap">{"imports": {"three": "https://unpkg.com/three@0.154.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.154.0/examples/jsm/"}}</script>
+</head>
+<body>
+
+<div class="app-layout">
+    <div class="header">
+        <div class="brand">RUGBY ARCHITECT <span class="tag">V30 FINAL</span></div>
+        <div class="header-right">
+            <button class="btn-icon" onclick="toggleLang()">🌐 JP / EN</button>
+            <button class="btn-icon" onclick="exportFile()" data-i18n="export">Export</button>
+            <button class="btn-icon" onclick="document.getElementById('f-in').click()" data-i18n="import">Import</button>
+            <input type="file" id="f-in" hidden accept=".json" onchange="importFile(this)">
+        </div>
+    </div>
+
+    <div class="workspace">
+        <div class="viewport">
+            <div class="vp-label" data-i18n="v2d">2D BOARD</div>
+            <div id="c2d">
+                <div id="field-wrapper">
+                    <div id="field-2d">
+                        <div class="line l-t"></div><div class="line l-22t"></div><div class="line l-10t"></div>
+                        <div class="line l-mid"></div><div class="line l-10b"></div><div class="line l-22b"></div><div class="line l-b"></div>
+                        <div class="line l-5l"></div><div class="line l-5r"></div><div class="line l-15l"></div><div class="line l-15r"></div>
+                        <div id="offside-line"></div>
+                    </div>
+                    <svg id="trail-layer"><defs><marker id="ah" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="rgba(255,255,255,0.8)" /></marker></defs></svg>
+                    <canvas id="draw-layer" width="360" height="560"></canvas>
+                </div>
+            </div>
+        </div>
+        
+        <div class="viewport">
+            <div class="vp-label" data-i18n="v3d">3D SIMULATION (Free)</div>
+            <div id="c3d"></div>
+        </div>
+        
+        <div class="panel">
+            <div class="p-sec">
+                <div class="p-head" data-i18n="tools">Tools</div>
+                <div class="btn-grid">
+                    <button class="btn active" id="tm" onclick="setTool('move')" data-i18n="modeMove">Move</button>
+                    <button class="btn" id="tp" onclick="setTool('pen')" data-i18n="modePen">Pen</button>
+                </div>
+                <div id="pen-ui" class="pen-ui">
+                    <div class="swatch active" style="background:#d32f2f" onclick="setPen('#d32f2f')"></div>
+                    <div class="swatch" style="background:#1976d2" onclick="setPen('#1976d2')"></div>
+                    <div class="swatch" style="background:#fbc02d" onclick="setPen('#fbc02d')"></div>
+                    <button class="btn" style="padding:4px; font-size:10px; width:auto; margin-left:auto;" onclick="clearDraw()" data-i18n="clear">Clear</button>
+                </div>
+                <div style="margin-top:10px; font-size:11px; color:#aaa;">
+                    <label><input type="checkbox" id="chk-off" onchange="updUI()"> <span data-i18n="cOff">Offside Line</span></label><br>
+                    <label><input type="checkbox" id="chk-lbl" checked onchange="updUI()"> <span data-i18n="cLbl">3D Labels</span></label>
+                </div>
+            </div>
+
+            <div class="p-sec">
+                <div class="p-head" data-i18n="set">Standard Formations</div>
+                <select id="z-sel"><option value="own" data-i18n="z1">Own 22m</option><option value="mid" selected data-i18n="z2">Midfield</option><option value="enemy" data-i18n="z3">Enemy 22m</option></select>
+                <select id="s-sel"><option value="left" data-i18n="s1">Left</option><option value="center" selected data-i18n="s2">Center</option><option value="right" data-i18n="s3">Right</option></select>
+                <div class="btn-grid">
+                    <button class="btn" onclick="apply('scrum')" data-i18n="scrum">Scrum</button>
+                    <button class="btn" onclick="apply('lineout')" data-i18n="lineout">Lineout</button>
+                    <button class="btn" onclick="apply('kickoff')" data-i18n="kickoff">Kick Off</button>
+                    <button class="btn" onclick="apply('open')" data-i18n="reset">Reset</button>
+                </div>
+            </div>
+
+            <div class="p-sec">
+                <div class="p-head" data-i18n="custom">My Presets</div>
+                <div style="display:flex; gap:5px; margin-bottom:8px;">
+                    <input type="text" id="custom-name" placeholder="Name..." style="width:100%; padding:5px; border-radius:4px; border:1px solid #444; background:#222; color:#fff;">
+                    <button class="btn" style="width:auto;" onclick="saveCustom()" data-i18n="add">+</button>
+                </div>
+                <div id="custom-list" style="display:flex; flex-direction:column; gap:5px;">
+                    </div>
+            </div>
+
+            <div class="p-sec">
+                <div class="p-head" data-i18n="lib">Library (Browser)</div>
+                <div style="display:flex; gap:5px;">
+                    <input type="text" id="save-lib-name" placeholder="Play Name..." style="flex:1; padding:5px; border-radius:4px; border:1px solid #444; background:#222; color:#fff;">
+                    <button class="btn" style="width:auto;" onclick="saveLib()" data-i18n="save">Save</button>
+                </div>
+                <select id="lib-list" onchange="loadLib()" style="margin-top:5px;"></select>
+            </div>
+            
+            <div class="p-sec">
+                <div class="p-head" data-i18n="cam">Camera</div>
+                <div class="btn-grid">
+                    <button class="btn" onclick="cam('std')">Side</button>
+                    <button class="btn" onclick="cam('top')">Top</button>
+                    <button class="btn" onclick="cam('end')">End</button>
+                    <button class="btn" onclick="cam('iso')">Iso</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="footer">
+        <div class="timeline">
+            <button class="ctrl-btn" onclick="goStep(step-1)">◄</button>
+            <div id="step-txt" style="font-weight:bold; font-size:13px; min-width:80px; text-align:center; color:#fff;">Step 1</div>
+            <button class="ctrl-btn" onclick="goStep(step+1)">►</button>
+            <div class="step-dots" id="dots"></div>
+            <button class="btn" style="background:var(--accent); border:none; color:#fff; margin-left:auto;" onclick="addStep()" data-i18n="addPh">+ Add Phase</button>
+            <button class="ctrl-btn" style="color:var(--danger);" onclick="delStep()" data-i18n="del">Del</button>
+            <button class="btn-play" onclick="play()">▶</button>
+        </div>
+        <div class="note-area">
+            <div class="p-head" data-i18n="note">Notes</div>
+            <textarea id="note" oninput="svNote()" placeholder="..."></textarea>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// --- I18N & CONFIG ---
+const D={en:{v2d:"2D BOARD",v3d:"3D SIMULATION",tools:"Tools",modeMove:"Move",modePen:"Pen",clear:"Clear",cOff:"Offside Line",cLbl:"Labels",set:"Standard Presets",scrum:"Scrum",lineout:"Lineout",kickoff:"Kick Off",reset:"Reset",cam:"Camera",custom:"My Presets",lib:"Library",save:"Save",export:"Export",import:"Import",z1:"Own 22m",z2:"Midfield",z3:"Enemy 22m",s1:"Left",s2:"Center",s3:"Right",addPh:"+ Add Phase",del:"Del",note:"Notes"},ja:{v2d:"2D 作戦ボード",v3d:"3D シミュレーション",tools:"ツール",modeMove:"移動 (自動矢印)",modePen:"手書きペン",clear:"消去",cOff:"オフサイド線",cLbl:"選手名表示",set:"基本プリセット",scrum:"スクラム",lineout:"ラインアウト",kickoff:"キックオフ",reset:"リセット",cam:"カメラ視点",custom:"マイ・プリセット",lib:"保存 (ブラウザ)",save:"保存",export:"出力",import:"読込",z1:"自陣 22m",z2:"ハーフウェイ",z3:"敵陣 22m",s1:"左サイド",s2:"中央",s3:"右サイド",addPh:"+ 局面追加",del:"削除",note:"戦術メモ"}};
+let lang='ja';
+const FW=70, TL=120;
+const ents={};
+let timeline=[], step=0, playing=false;
+let tool='move', penC='#d32f2f', sel=[];
+
+// --- 3D SETUP ---
+const con=document.getElementById('c3d');
+const scn=new THREE.Scene(); scn.background=new THREE.Color('#1a1a1a');
+const cam=new THREE.PerspectiveCamera(45, con.clientWidth/con.clientHeight, 0.1, 1000);
+cam.position.set(0,80,100); cam.lookAt(0,0,0);
+const ren=new THREE.WebGLRenderer({antialias:true}); ren.setSize(con.clientWidth, con.clientHeight);
+ren.shadowMap.enabled=true; con.appendChild(ren.domElement);
+const ctr=new OrbitControls(cam, ren.domElement); ctr.enableDamping=true; ctr.minDistance=2; ctr.maxDistance=500;
+
+scn.add(new THREE.HemisphereLight(0xffffff,0x222222,0.6));
+const sun=new THREE.DirectionalLight(0xffffff,0.8); sun.position.set(40,100,40); sun.castShadow=true; scn.add(sun);
+
+function mkTex(){
+    const c=document.createElement('canvas');c.width=1024;c.height=2048;const x=c.getContext('2d');
+    x.fillStyle='#2d5a3f';x.fillRect(0,0,1024,2048);x.fillStyle='rgba(0,0,0,0.1)';for(let i=0;i<24;i+=2)x.fillRect(0,i*(2048/24),1024,2048/24);
+    x.strokeStyle='rgba(255,255,255,0.9)';x.lineWidth=8;
+    const Y=(p)=>2048*(p/100);const L=(y,d)=>{x.beginPath();x.moveTo(0,y);x.lineTo(1024,y);if(d)x.setLineDash([30,30]);else x.setLineDash([]);x.stroke();}
+    L(Y(9));L(Y(27));L(Y(41),1);L(Y(50));L(Y(59),1);L(Y(73));L(Y(91));
+    const t=new THREE.CanvasTexture(c); t.anisotropy=ren.capabilities.getMaxAnisotropy(); return t;
+}
+const pitch=new THREE.Mesh(new THREE.PlaneGeometry(FW+8,TL+8), new THREE.MeshStandardMaterial({map:mkTex(),roughness:0.8}));
+pitch.rotation.x=-Math.PI/2; pitch.receiveShadow=true; scn.add(pitch);
+
+const mkP=(z)=>{const g=new THREE.Group(),m=new THREE.MeshStandardMaterial({color:'#fff'}),p=new THREE.CylinderGeometry(0.2,0.2,10),b=new THREE.CylinderGeometry(0.1,0.1,5.6);
+const p1=new THREE.Mesh(p,m);p1.position.set(-2.8,5,z);const p2=new THREE.Mesh(p,m);p2.position.set(2.8,5,z);const bb=new THREE.Mesh(b,m);bb.rotation.z=Math.PI/2;bb.position.set(0,3,z);g.add(p1,p2,bb);scn.add(g);}
+mkP(-50);mkP(50);
+
+// Entity
+const mkL=(t)=>{const c=document.createElement('canvas');c.width=128;c.height=64;const x=c.getContext('2d');x.fillStyle='rgba(0,0,0,0.6)';x.fillRect(0,0,128,64);x.fillStyle='#fff';x.font='bold 40px sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(t,64,32);return new THREE.CanvasTexture(c);}
+const mkH=(c,l)=>{const g=new THREE.Group(),m=new THREE.MeshStandardMaterial({color:c});
+const b=new THREE.Mesh(new THREE.BoxGeometry(1.5,2,0.8),m);b.position.y=2.5;b.castShadow=true;
+const h=new THREE.Mesh(new THREE.SphereGeometry(0.6),new THREE.MeshStandardMaterial({color:'#ffccaa'}));h.position.y=4;
+const s=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.6,0.6),m);s.position.y=3.2;s.castShadow=true;
+g.add(b,h,s);const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:mkL(l)}));sp.scale.set(3,1.5,1);sp.position.y=6;g.add(sp);g.userData.lbl=sp; return g;}
+
+const f2d=document.getElementById('field-wrapper');
+function spawn(id,tm,lbl,tp){
+    let m; if(tp=='b'){m=new THREE.Mesh(new THREE.SphereGeometry(0.8),new THREE.MeshStandardMaterial({color:0xffcc00}));m.position.y=1;m.castShadow=true;}
+    else m=mkH(tm=='A'?0xd32f2f:0x1976d2, lbl);
+    scn.add(m);
+    const el=document.createElement('div'); el.className='entity';
+    const tk=document.createElement('div'); tk.className='token '+(tp=='b'?'ball':(tm=='A'?'a':'b')); tk.innerText=lbl;
+    el.appendChild(tk); f2d.appendChild(el);
+    ents[id]={id,m,dom:el,x:0,z:0}; setupInt(el,id);
+}
+for(let i=1;i<=15;i++)spawn('a'+i,'A',i,'p');for(let i=1;i<=15;i++)spawn('b'+i,'B',i,'p');spawn('ball',0,'','b');
+
+// Logic
+function m3d(x,z){return{px:((x+FW/2)/FW)*100, py:((z+TL/2)/TL)*100};}
+function m2d(px,py){return{x:(px/100)*FW-FW/2, z:(py/100)*TL-TL/2};}
+function clamp(v,m,x){return Math.min(Math.max(v,m),x);}
+function pos(id,x,z){
+    const e=ents[id]; e.x=x; e.z=z; e.m.position.x=x; e.m.position.z=z;
+    const p=m3d(x,z); e.dom.style.left=p.px+'%'; e.dom.style.top=p.py+'%';
+    if(timeline[step] && !playing) { timeline[step].pos[id]={x,z}; drawTr(); }
+    if(id=='ball') updUI();
+}
+
+function setupInt(el,id){
+    let drag=false;
+    el.addEventListener('mousedown',e=>{
+        if(playing||tool=='pen')return;
+        if(e.shiftKey&&id!='ball'){ if(sel.includes(id))sel=sel.filter(i=>i!=id);else sel.push(id); e.stopPropagation(); updSel(); return; }
+        if(!sel.includes(id)&&id!='ball'){sel=[];updSel();sel.push(id);updSel();}
+        drag=true; e.stopPropagation(); el.style.cursor='grabbing';
+    });
+    window.addEventListener('mouseup',()=>{drag=false;el.style.cursor='grab';});
+    window.addEventListener('mousemove',e=>{
+        if(!drag)return;
+        const r=f2d.getBoundingClientRect();
+        const dx=(e.movementX/r.width)*FW, dy=(e.movementY/r.height)*TL;
+        const tgts=(sel.length>0&&id!='ball')?sel:[id];
+        tgts.forEach(tid=>pos(tid, ents[tid].x+dx, ents[tid].z+dy));
+    });
+}
+function updSel(){Object.values(ents).forEach(e=>e.dom.classList.remove('selected')); sel.forEach(id=>ents[id].dom.classList.add('selected'));}
+
+const cvs=document.getElementById('draw-layer'), ctx=cvs.getContext('2d'); let drawing=false;
+cvs.addEventListener('mousedown',e=>{if(tool!='pen')return;drawing=true;const p=xy(e);ln(p.x,p.y,'s');ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.strokeStyle=penC;ctx.lineWidth=3;});
+window.addEventListener('mousemove',e=>{if(!drawing)return;const p=xy(e);ctx.lineTo(p.x,p.y);ctx.stroke();ln(p.x,p.y,'m');});
+window.addEventListener('mouseup',()=>{drawing=false;});
+function xy(e){const r=cvs.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+function ln(x,y,t){if(!timeline[step].draw)timeline[step].draw=[]; timeline[step].draw.push({x,y,c:penC,t});}
+function reDraw(d){ctx.clearRect(0,0,360,560);if(!d)return;ctx.lineWidth=3;ctx.lineCap='round';d.forEach(s=>{if(s.t=='s'){ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.strokeStyle=s.c;}else{ctx.lineTo(s.x,s.y);ctx.stroke();}});}
+
+// Timeline
+const cap=()=>{const p={};Object.values(ents).forEach(e=>p[e.id]={x:e.x,z:e.z}); return {pos:p,draw:[],note:document.getElementById('note').value};}
+window.addStep=()=>{const n=JSON.parse(JSON.stringify(timeline[step])); timeline.splice(step+1,0,{pos:n.pos,draw:[],note:""}); step++; appSt(); updUI();}
+window.delStep=()=>{if(timeline.length<=1)return; timeline.splice(step,1); if(step>=timeline.length)step--; appSt(); updUI();}
+window.goStep=(i)=>{if(i<0||i>=timeline.length)return; timeline[step].note=document.getElementById('note').value; step=i; appSt(); updUI();}
+window.svNote=()=>{timeline[step].note=document.getElementById('note').value;}
+
+function appSt(){
+    const s=timeline[step];
+    Object.keys(s.pos).forEach(id=>{if(ents[id])pos(id,s.pos[id].x,s.pos[id].z)});
+    reDraw(s.draw); document.getElementById('note').value=s.note||""; drawTr();
+}
+function updUI(){
+    const off=document.getElementById('chk-off').checked, lbl=document.getElementById('chk-lbl').checked;
+    const l=document.getElementById('offside-line'); l.style.display=off?'block':'none';
+    if(off){const p=m3d(0,ents['ball'].z); l.style.top=p.py+'%';}
+    Object.values(ents).forEach(e=>{if(e.m.userData.lbl)e.m.userData.lbl.visible=lbl;});
+    document.getElementById('step-txt').innerText=(lang=='ja'?'局面 ':'Step ')+(step+1)+' / '+timeline.length;
+    const d=document.getElementById('dots'); d.innerHTML='';
+    timeline.forEach((_,i)=>{const div=document.createElement('div');div.className=i==step?'dot active':'dot';d.appendChild(div);});
+}
+function drawTr(){
+    const s=document.getElementById('trail-layer'); s.innerHTML='<defs><marker id="ah" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="rgba(255,255,255,0.8)"/></marker></defs>';
+    if(step==0)return;
+    const p=timeline[step-1].pos, c=timeline[step].pos;
+    Object.keys(c).forEach(id=>{
+        const p1=p[id], p2=c[id];
+        if(Math.hypot(p2.x-p1.x, p2.z-p1.z)>0.5){
+            const c1=m3d(p1.x,p1.z), c2=m3d(p2.x,p2.z);
+            const l=document.createElementNS('http://www.w3.org/2000/svg','line');
+            l.setAttribute('x1',c1.px+'%');l.setAttribute('y1',c1.py+'%');l.setAttribute('x2',c2.px+'%');l.setAttribute('y2',c2.py+'%');
+            l.setAttribute('class','trail-line'); l.setAttribute('stroke',id=='ball'?'#ffcc00':'rgba(255,255,255,0.8)'); l.setAttribute('stroke-width',id=='ball'?3:2);
+            if(id!='ball'){
+                l.setAttribute('stroke-dasharray','4 2'); l.setAttribute('marker-end','url(#ah)');
+                ents[id].m.lookAt(p2.x,ents[id].m.position.y,p2.z); ents[id].m.rotateY(Math.PI);
+            }
+            s.appendChild(l);
+        }
+    });
+}
+
+window.play=async()=>{
+    if(playing)return; playing=true; sel=[]; updSel();
+    for(let i=0;i<timeline.length;i++){
+        goStep(i);
+        if(i>0) await new Promise(r=>{
+            let st=performance.now();
+            function f(now){
+                let t=(now-st)/1000; if(t>1)t=1; const e=1-Math.pow(1-t,3);
+                const prev=timeline[i-1].pos, curr=timeline[i].pos;
+                Object.keys(curr).forEach(id=>{
+                    if(prev[id]){
+                        const x=prev[id].x+(curr[id].x-prev[id].x)*e, z=prev[id].z+(curr[id].z-prev[id].z)*e;
+                        const en=ents[id]; en.m.position.x=x; en.m.position.z=z; const p=m3d(x,z); en.dom.style.left=p.px+'%'; en.dom.style.top=p.py+'%';
+                    }
+                });
+                if(t<1)requestAnimationFrame(f); else r();
+            } requestAnimationFrame(f);
+        });
+        else await new Promise(r=>setTimeout(r,500));
+        await new Promise(r=>setTimeout(r,200));
+    }
+    playing=false;
+}
+
+window.setTool=(t)=>{tool=t;document.getElementById('tm').className=t=='move'?'btn active':'btn';document.getElementById('tp').className=t=='pen'?'btn active':'btn';document.getElementById('pen-ui').style.display=t=='pen'?'flex':'none';document.getElementById('draw-layer').className=t=='pen'?'active':'';sel=[];updSel();}
+window.setPen=(c)=>{penC=c;document.querySelectorAll('.swatch').forEach(e=>e.classList.toggle('active',e.style.background==c));}
+window.clearDraw=()=>{timeline[step].draw=[];reDraw([]);}
+window.toggleLang=()=>{lang=lang=='ja'?'en':'ja';const t=D[lang];document.querySelectorAll('[data-i18n]').forEach(e=>e.innerHTML=t[e.getAttribute('data-i18n')]||e.innerHTML);updUI();}
+
+window.apply=(t)=>{if(playing)return;const z=document.getElementById('z-sel').value,s=document.getElementById('s-sel').value;let bz=z=='own'?30:(z=='enemy'?-30:0),bx=s=='left'?-20:(s=='right'?20:0);const cl=(v)=>clamp(v,-34,34);const mv=(id,x,z)=>pos(id,cl(bx+x),bz+z);if(t=='scrum'){pos('ball',bx,bz);const d=bx<0?1:-1;mv('a1',-1.5,0.5);mv('a2',0,0.5);mv('a3',1.5,0.5);mv('a4',-1,1.8);mv('a5',1,1.8);mv('a6',-2.2,2.5);mv('a7',2.2,2.5);mv('a8',0,3.5);mv('a9',-4,1);mv('a10',d*6,8);mv('a12',d*12,10);mv('a13',d*18,10);mv('a11',-d*20,15);mv('a14',d*30,15);mv('a15',0,25);mv('b1',1.5,-0.5);mv('b2',0,-0.5);mv('b3',-1.5,-0.5);mv('b4',1,-1.8);mv('b5',-1,-1.8);mv('b6',2.2,-2.5);mv('b7',-2.2,-2.5);mv('b8',0,-3.5);mv('b9',4,-1);mv('b10',d*6,-10);mv('b12',d*12,-10);mv('b13',d*18,-10);mv('b11',d*30,-20);mv('b14',-d*20,-15);mv('b15',0,-35);}else if(t=='lineout'){const isR=s=='right',tx=isR?35:-35,d=isR?-1:1;pos('ball',tx-d,bz);pos('a2',tx-d,bz);[1,3,4,5,6,7,8].forEach((n,i)=>pos('a'+n,cl(tx+d*(5+i)),bz));pos('a9',cl(tx+d*15),bz+3);pos('a10',0,10);pos('a12',5,10);pos('a13',12,10);pos('a11',isR?15:-15,15);pos('a14',isR?-10:10,15);pos('a15',0,25);pos('b2',cl(tx+d*3),bz-2);[1,3,4,5,6,7,8].forEach((n,i)=>pos('b'+n,cl(tx+d*(5+i)),bz-2));pos('b9',cl(tx+d*15),bz-5);pos('b10',0,-12);pos('b12',5,-12);pos('b13',12,-12);pos('b11',isR?15:-15,-20);pos('b14',isR?-10:10,-20);pos('b15',0,-40);}else{pos('ball',0,0);for(let i=1;i<=15;i++){mv('a'+i,(Math.random()-0.5)*40,(Math.random()-0.5)*30);mv('b'+i,(Math.random()-0.5)*40,(Math.random()-0.5)*30);}}timeline=[cap()];step=0;updUI();}
+
+window.cam=(v)=>{if(v=='std'){cam.position.set(0,80,100);cam.lookAt(0,0,-10);}if(v=='top'){cam.position.set(0,130,0);cam.lookAt(0,0,0);}if(v=='end'){cam.position.set(0,30,90);cam.lookAt(0,0,-50);}if(v=='iso'){cam.position.set(60,60,60);cam.lookAt(0,0,0);}ctr.target.set(0,0,0);ctr.update();}
+
+// ★ CUSTOM PRESETS ★
+window.saveCustom = () => {
+    const n = document.getElementById('custom-name').value;
+    if(!n) return alert('Enter name');
+    const posData = {};
+    Object.values(ents).forEach(e => posData[e.id] = {x:e.x, z:e.z});
+    const presets = JSON.parse(localStorage.getItem('rugby_custom_presets') || '{}');
+    presets[n] = posData;
+    localStorage.setItem('rugby_custom_presets', JSON.stringify(presets));
+    renderCustom();
+}
+function renderCustom() {
+    const c = document.getElementById('custom-list'); c.innerHTML = '';
+    const presets = JSON.parse(localStorage.getItem('rugby_custom_presets') || '{}');
+    Object.keys(presets).forEach(name => {
+        const div = document.createElement('div'); div.style.cssText = 'display:flex;justify-content:space-between;background:#333;padding:6px;margin-bottom:4px;border-radius:4px;';
+        div.innerHTML = `<span style="cursor:pointer;flex:1;font-size:12px;color:#eee" onclick="applyCustom('${name}')">${name}</span> <button class="btn-delete" onclick="delCustom('${name}')">×</button>`;
+        c.appendChild(div);
+    });
+}
+window.applyCustom = (name) => {
+    const presets = JSON.parse(localStorage.getItem('rugby_custom_presets'));
+    const p = presets[name];
+    if(p) { Object.keys(p).forEach(id => { if(ents[id]) pos(id, p[id].x, p[id].z); }); timeline=[cap()]; step=0; updUI(); }
+}
+window.delCustom = (name) => {
+    const presets = JSON.parse(localStorage.getItem('rugby_custom_presets'));
+    delete presets[name];
+    localStorage.setItem('rugby_custom_presets', JSON.stringify(presets));
+    renderCustom();
+}
+
+window.saveLib=()=>{const n=document.getElementById('save-lib-name').value||'Untitled';timeline[step].note=document.getElementById('note').value;localStorage.setItem('rugby_play_'+n,JSON.stringify({d:new Date().toLocaleDateString(),t:timeline}));renderLib();alert('Saved');}
+window.loadLib=(k)=>{const d=JSON.parse(localStorage.getItem(k));timeline=d.t;step=0;appSt();updUI();}
+window.delLib=(k,e)=>{e.stopPropagation();if(confirm('Delete?')){localStorage.removeItem(k);renderLib();}}
+function renderLib(){const l=document.getElementById('lib-list');l.innerHTML='<option value="">Select saved play...</option>';for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('rugby_play_')){const op=document.createElement('option');op.value=k;op.innerText=k.replace('rugby_play_','');l.appendChild(op);}}}
+
+window.exportFile=()=>{timeline[step].note=document.getElementById('note').value;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(timeline)],{type:'application/json'}));a.download='tactics.json';a.click();}
+window.importFile=(i)=>{const f=i.files[0];const r=new FileReader();r.onload=(e)=>{timeline=JSON.parse(e.target.result);step=0;appSt();updUI();};r.readAsText(f);}
+
+renderLib(); renderCustom(); timeline=[cap()]; apply('scrum'); window.toggleLang();
+function loop(){requestAnimationFrame(loop);ctr.update();ren.render(scn,cam);} loop();
+window.addEventListener('resize', ()=>{cam.aspect=con.clientWidth/con.clientHeight;cam.updateProjectionMatrix();ren.setSize(con.clientWidth,con.clientHeight);});
+</script>
+</body>
+</html>
